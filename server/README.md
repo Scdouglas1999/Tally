@@ -59,6 +59,10 @@ Choose **Xtream Codes** and enter a name, your provider’s **Server URL** (incl
 the provider’s live channels and requests its XMLTV guide automatically. To update the login later, choose
 **Edit** beside the source. Leaving the password blank keeps the saved password.
 
+**Playback format** defaults to **Auto**, which prefers HLS when the provider offers it. If channels show a
+provider error clip or another player uses MPEG-TS for this account, choose **Prefer MPEG-TS**. You can also
+choose **Prefer HLS**. Tally uses the other format when the provider lists only that one.
+
 ### Direct streams
 - Add individual HLS (`.m3u8`) streams by name + URL, with optional group,
   logo, `tvg-id`, and per-stream headers.

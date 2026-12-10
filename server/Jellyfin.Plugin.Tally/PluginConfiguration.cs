@@ -59,6 +59,9 @@ public class SourceDefinition
 
     public string XtreamPassword { get; set; } = string.Empty;
 
+    /// <summary>Preferred Xtream live output ("ts" or "m3u8"). Empty selects HLS when the account allows it.</summary>
+    public string XtreamOutputFormat { get; set; } = string.Empty;
+
     /// <summary>Optional XMLTV override. M3U and Xtream sources can discover their own guide.</summary>
     public string EpgUrl { get; set; } = string.Empty;
 

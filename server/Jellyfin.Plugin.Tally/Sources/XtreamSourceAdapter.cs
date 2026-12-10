@@ -77,7 +77,7 @@ public sealed class XtreamSourceAdapter(SourceDefinition definition, IHttpClient
                 return snapshot;
             }
 
-            var format = OutputFormat(userInfo);
+            var format = OutputFormat(userInfo, Definition.XtreamOutputFormat);
             if (format == null)
             {
                 snapshot.DiscardPreviousChannels = true;
@@ -140,7 +140,8 @@ public sealed class XtreamSourceAdapter(SourceDefinition definition, IHttpClient
         var auth = Field(info, "auth");
         var status = Field(info, "status");
         return (auth.Length != 0 && auth is not ("1" or "true"))
-            || (status.Length != 0 && !status.Equals("Active", StringComparison.OrdinalIgnoreCase));
+            || (status.Length != 0 && !status.Equals("Active", StringComparison.OrdinalIgnoreCase)
+                && !status.Equals("Trial", StringComparison.OrdinalIgnoreCase));
     }
 
     private static SourceSnapshot Rejected(SourceSnapshot snapshot)
@@ -150,21 +151,24 @@ public sealed class XtreamSourceAdapter(SourceDefinition definition, IHttpClient
         return snapshot;
     }
 
-    private static string? OutputFormat(JsonElement userInfo)
+    private static string? OutputFormat(JsonElement userInfo, string? preference)
     {
+        var preferTs = string.Equals(preference?.Trim(), "ts", StringComparison.OrdinalIgnoreCase);
         if (!userInfo.TryGetProperty("allowed_output_formats", out var formats) || formats.ValueKind != JsonValueKind.Array)
         {
-            return "m3u8";
+            return preferTs ? "ts" : "m3u8";
         }
 
         var allowed = formats.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.String)
             .Select(f => f.GetString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (allowed.Contains("m3u8") || allowed.Contains("hls"))
+        var hasTs = allowed.Contains("ts") || allowed.Contains("mpegts");
+        var hasHls = allowed.Contains("m3u8") || allowed.Contains("hls");
+        if (hasTs && (preferTs || !hasHls))
         {
-            return "m3u8";
+            return "ts";
         }
 
-        return allowed.Contains("ts") || allowed.Contains("mpegts") ? "ts" : null;
+        return hasHls ? "m3u8" : null;
     }
 
     private static async Task<JsonDocument> ReadJsonAsync(HttpClient client, string url, CancellationToken ct)

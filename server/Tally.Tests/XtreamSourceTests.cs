@@ -91,6 +91,35 @@ public class XtreamSourceTests
     }
 
     [Fact]
+    public async Task Authenticated_trial_accounts_can_watch_live_channels()
+    {
+        _provider.Answers["account"] = """{"user_info":{"auth":1,"status":"Trial","is_trial":"1","allowed_output_formats":["m3u8","ts"]}}""";
+        var snapshot = await Refresh();
+        Assert.Null(snapshot.Error);
+        Assert.Equal(2, snapshot.Channels.Count);
+    }
+
+    [Theory]
+    [InlineData("", """["ts","m3u8"]""", "m3u8")]
+    [InlineData("m3u8", """["ts","m3u8"]""", "m3u8")]
+    [InlineData("ts", """["ts","m3u8"]""", "ts")]
+    [InlineData("ts", """["hls"]""", "m3u8")]
+    [InlineData("m3u8", """["mpegts"]""", "ts")]
+    [InlineData("ts", null, "ts")]
+    [InlineData("m3u8", null, "m3u8")]
+    [InlineData("", null, "m3u8")]
+    public async Task Preferred_live_format_respects_the_account_formats(string preference, string? advertised, string expected)
+    {
+        _source.XtreamOutputFormat = preference;
+        var formats = advertised == null ? "" : ",\"allowed_output_formats\":" + advertised;
+        _provider.Answers["account"] = "{\"user_info\":{\"auth\":1" + formats + "}}";
+        var snapshot = await Refresh();
+        Assert.Null(snapshot.Error);
+        Assert.Equal(2, snapshot.Channels.Count);
+        Assert.All(snapshot.Channels, channel => Assert.EndsWith("." + expected, channel.StreamUrl));
+    }
+
+    [Fact]
     public async Task Ts_only_accounts_work_without_categories_or_guide()
     {
         _source.XtreamServerUrl = "https://provider.example";

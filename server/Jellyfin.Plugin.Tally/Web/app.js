@@ -1784,6 +1784,8 @@ async function renderAdmin(container, fresh) {
             <input type="text" id="ns-user" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           <div class="f-row"><label for="ns-password">Xtream password</label>
             <input type="password" id="ns-password" autocomplete="new-password"${existing ? ' placeholder="Leave blank to keep the saved password"' : ''}></div>
+          <div class="f-row"><label for="ns-xtream-format">Playback format</label>
+            <select id="ns-xtream-format"><option value="">Auto</option><option value="ts">Prefer MPEG-TS</option><option value="m3u8">Prefer HLS</option></select></div>
         </div>
         <div id="ns-web" style="display:none">
           <div class="f-row"><label>Page URL — streams are auto-detected on the page and its embeds</label>
@@ -1821,6 +1823,7 @@ async function renderAdmin(container, fresh) {
       $('#ns-name', container).value = existing.Name || '';
       $('#ns-server', container).value = existing.XtreamServerUrl || '';
       $('#ns-user', container).value = existing.XtreamUsername || '';
+      $('#ns-xtream-format', container).value = existing.XtreamOutputFormat || '';
       $('#ns-headers', container).value = (existing.Headers || []).map(h => h.Key + ': ' + h.Value).join('\n');
       $('#ns-name', container).focus();
     }
@@ -1849,6 +1852,7 @@ async function renderAdmin(container, fresh) {
           const url = new URL(src.XtreamServerUrl);
           if (!/^https?:\/\//i.test(src.XtreamServerUrl) || url.username || url.password || url.search || url.hash) throw new Error();
         } catch (e) { toast('Enter an HTTP or HTTPS server URL without credentials, a query, or a fragment', true); return; }
+        src.XtreamOutputFormat = $('#ns-xtream-format', container).value;
         src.XtreamUsername = $('#ns-user', container).value;
         src.XtreamPassword = $('#ns-password', container).value || (existing && existing.XtreamPassword);
         if (!src.XtreamUsername.trim() || !src.XtreamPassword) { toast('Xtream username and password required', true); return; }
