@@ -9,6 +9,30 @@
     "imageUrl": "https://raw.githubusercontent.com/Scdouglas1999/Tally/main/server/icon.png",
     "versions": [
       {
+        "version": "2.4.0.12",
+        "changelog": "Adds Xtream Codes sources for live TV. Enter your provider\u2019s server URL, username, and password to import channels and the program guide. Supports HLS and MPEG-TS playback.\n\nBuild for Jellyfin 12.1.",
+        "targetAbi": "12.1.0.0",
+        "sourceUrl": "https://github.com/Scdouglas1999/Tally/releases/download/tally-v2.4.0/Tally-server-2.4.0-jf12.zip",
+        "checksum": "735b9064a64b9fa72f6538132dbaac68",
+        "timestamp": "2026-12-10T17:25:40.0000000Z"
+      },
+      {
+        "version": "2.4.0.11",
+        "changelog": "Adds Xtream Codes sources for live TV. Enter your provider\u2019s server URL, username, and password to import channels and the program guide. Supports HLS and MPEG-TS playback.\n\nBuild for Jellyfin 10.11.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/Scdouglas1999/Tally/releases/download/tally-v2.4.0/Tally-server-2.4.0-jf10.11.zip",
+        "checksum": "d2429790aaea6c05146708b15422b77f",
+        "timestamp": "2026-12-10T17:25:40.0000000Z"
+      },
+      {
+        "version": "2.4.0.10",
+        "changelog": "Adds Xtream Codes sources for live TV. Enter your provider\u2019s server URL, username, and password to import channels and the program guide. Supports HLS and MPEG-TS playback.\n\nBuild for Jellyfin 10.10.",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Scdouglas1999/Tally/releases/download/tally-v2.4.0/Tally-server-2.4.0-jf10.10.zip",
+        "checksum": "f003352df598ccb27217672c538fe979",
+        "timestamp": "2026-12-10T17:25:40.0000000Z"
+      },
+      {
         "version": "2.3.3.12",
         "changelog": "Tally 2.3.3: the RedZone channel is now Tally Pulse, the server is hardened for use over the internet, and fewer Live TV streams are transcoded.\n\nBuild for Jellyfin 12.1.",
         "targetAbi": "12.1.0.0",
