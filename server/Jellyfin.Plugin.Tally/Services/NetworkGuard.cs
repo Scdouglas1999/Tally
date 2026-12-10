@@ -136,7 +136,7 @@ public static class NetworkGuard
         var localSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in sources)
         {
-            var hosts = new[] { s.PlaylistUrl, s.EpgUrl, s.PageUrl }.Concat(s.Streams.Select(x => x.Url))
+            var hosts = new[] { s.PlaylistUrl, s.EpgUrl, s.PageUrl, s.Kind == SourceKind.Xtream ? s.XtreamServerUrl : null }.Concat(s.Streams.Select(x => x.Url))
                 .Select(HostOf).Where(h => h != null).Select(h => h!).ToList();
             trusted.UnionWith(hosts);
             if (s.Kind == SourceKind.Direct || hosts.Any(IsLocalHostName))

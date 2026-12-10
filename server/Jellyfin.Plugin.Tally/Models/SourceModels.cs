@@ -27,6 +27,13 @@ public class SourceChannel
 
     public string SourceName { get; set; } = string.Empty;
 
+    public SourceKind SourceKind { get; set; }
+
+    public bool XtreamSingleConnection { get; set; }
+
+    [JsonIgnore]
+    public bool IsContinuousTs => SourceKind == SourceKind.Xtream && StreamUrl.EndsWith(".ts", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>tvg-id used to join EPG programmes onto this channel.</summary>
     public string TvgId { get; set; } = string.Empty;
 

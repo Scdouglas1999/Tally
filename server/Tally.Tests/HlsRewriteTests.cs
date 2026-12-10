@@ -41,6 +41,13 @@ public class HlsPlaylistRewriterTests
         Assert.True(HlsPlaylistRewriter.LooksLikePlaylist("https://x/pl", "text/plain", "#EXTM3U\n#EXTINF:1,"u8.ToArray()));
         Assert.False(HlsPlaylistRewriter.LooksLikePlaylist("https://x/seg.ts", "video/mp2t", new byte[] { 0x47, 0x40 }));
     }
+
+    [Fact]
+    public void Xtream_Credentials_In_A_Playlist_Path_Do_Not_Select_The_Segment_Cache()
+    {
+        Assert.False(UpstreamFetcher.LooksLikeMedia(new Uri("https://provider.example/live/test.ts/redirect/42.m3u8")));
+        Assert.True(UpstreamFetcher.LooksLikeMedia(new Uri("https://provider.example/live/test.ts/redirect/segment.ts")));
+    }
 }
 
 public class SignerTests

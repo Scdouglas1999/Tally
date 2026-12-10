@@ -194,6 +194,7 @@ public class WebSourceAdapter : ISourceAdapter
                 Group = group,
                 SourceId = sourceId,
                 SourceName = Definition.Name,
+                SourceKind = SourceKind.Web,
                 Headers = headers,
                 GroupKey = groupKey.Length > 0 ? "web:" + groupKey : string.Empty,
                 NameFromTitle = s.NameFromTitle,

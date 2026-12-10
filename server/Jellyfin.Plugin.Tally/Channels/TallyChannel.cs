@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.Tally.Api;
 using Jellyfin.Plugin.Tally.Scores;
 using Jellyfin.Plugin.Tally.Services;
 using Jellyfin.Plugin.Tally.Sources;
@@ -28,12 +29,14 @@ public class TallyChannel : IChannel
 
     private readonly SourceManager _sourceManager;
     private readonly CardArtService _cards;
+    private readonly StreamSigner _signer;
     private readonly IServerApplicationHost _appHost;
     private readonly IConfigurationManager _config;
     private readonly ILogger<TallyChannel> _logger;
 
-    public TallyChannel(SourceManager sourceManager, CardArtService cards, IServerApplicationHost appHost, IConfigurationManager config, ILogger<TallyChannel> logger)
+    public TallyChannel(SourceManager sourceManager, CardArtService cards, IServerApplicationHost appHost, IConfigurationManager config, ILogger<TallyChannel> logger, StreamSigner signer)
     {
+        _signer = signer;
         _sourceManager = sourceManager;
         _cards = cards;
         _appHost = appHost;
@@ -118,9 +121,14 @@ public class TallyChannel : IChannel
             return c.LogoUrl;
         }
 
+        return LoopbackBaseUrl() + CardArtService.CardPath(c, game, DateTimeOffset.UtcNow);
+    }
+
+    private string LoopbackBaseUrl()
+    {
         var baseUrl = _config.GetNetworkConfiguration().BaseUrl?.Trim('/') ?? string.Empty;
         var prefix = string.IsNullOrEmpty(baseUrl) ? string.Empty : "/" + baseUrl;
-        return $"http://127.0.0.1:{_appHost.HttpPort}{prefix}{CardArtService.CardPath(c, game, DateTimeOffset.UtcNow)}";
+        return $"http://127.0.0.1:{_appHost.HttpPort}{prefix}";
     }
 
     private ChannelItemInfo ToItem(Models.SourceChannel c, IReadOnlyDictionary<string, GameInfo> games)
@@ -139,17 +147,21 @@ public class TallyChannel : IChannel
             Overview = now != null ? $"LIVE: {now.Title}" : game != null ? $"{GameSchedule.Title(game)} · {game.League}" : "Live stream",
             Genres = new List<string> { c.Group },
             Tags = new List<string> { c.SourceName },
-            MediaSources = new List<MediaSourceInfo>
-            {
-                new MediaSourceInfo
-                {
-                    Id = c.Id,
-                    Path = c.StreamUrl,
-                    Protocol = MediaProtocol.Http,
-                    IsRemote = true,
-                    RequiredHttpHeaders = c.Headers
-                }
-            }
+            MediaSources = new List<MediaSourceInfo> { MediaSource(c, _signer, LoopbackBaseUrl()) }
+        };
+    }
+
+    internal static MediaSourceInfo MediaSource(Models.SourceChannel channel, StreamSigner signer, string loopbackBase)
+    {
+        var fromXtream = channel.SourceKind == SourceKind.Xtream;
+        return new MediaSourceInfo
+        {
+            Id = channel.Id,
+            Path = fromXtream ? loopbackBase + ProxyController.LivePath(signer, channel.Id) : channel.StreamUrl,
+            Protocol = MediaProtocol.Http,
+            IsRemote = true,
+            SupportsDirectPlay = !fromXtream,
+            RequiredHttpHeaders = fromXtream ? new Dictionary<string, string>() : channel.Headers
         };
     }
 }

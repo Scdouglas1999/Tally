@@ -25,10 +25,10 @@ public class SourceManager
 
     // Last channel list per source — ephemeral Web streams shouldn't vanish
     // from the guide just because one scan ran during an anti-bot check.
-    private readonly Dictionary<string, List<SourceChannel>> _lastGood = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<SourceKey, List<SourceChannel>> _lastGood = new();
 
     // Each enabled source's current list (what its last crawl gave, merged with what game-driven searches added since).
-    private readonly Dictionary<string, SourceState> _latest = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<SourceKey, SourceState> _latest = new();
 
     // Source → stream URL → a web stream of a game that is not over (see KeepPinned).
     private readonly Dictionary<string, Dictionary<string, Pinned>> _pins = new(StringComparer.OrdinalIgnoreCase);
@@ -277,7 +277,7 @@ public class SourceManager
         /// <summary>Every source, web page sources' full-site scan included.</summary>
         Full,
 
-        /// <summary>M3U and direct sources; web page sources keep what they have.</summary>
+        /// <summary>Refresh configured feeds while web page sources keep what they have.</summary>
         Regular,
 
         /// <summary>A game-driven search pass on web page sources, adding to what they have.</summary>
@@ -297,13 +297,28 @@ public class SourceManager
             var defs = (DefinitionsOverride?.Invoke() ?? config?.Sources ?? new List<SourceDefinition>())
                 .Where(s => s.Enabled)
                 .ToList();
+            var active = defs.Select(SourceKey.For).ToHashSet();
+            var removed = _latest.Keys.Where(key => !active.Contains(key)).ToList();
+            foreach (var key in removed)
+            {
+                _latest.Remove(key);
+                if (key.Server != null)
+                {
+                    _lastGood.Remove(key);
+                }
+                else
+                {
+                    _pins.Remove(key.Name);
+                }
+            }
+
             var crawled = defs.Where(d => mode switch
             {
                 CrawlMode.Pass => d.Kind == SourceKind.Web,
                 CrawlMode.Regular => d.Kind != SourceKind.Web,
                 _ => true
             }).ToList();
-            if (mode == CrawlMode.Regular && crawled.Count == 0 && defs.Count > 0)
+            if (mode == CrawlMode.Regular && crawled.Count == 0 && defs.Count > 0 && removed.Count == 0)
             {
                 return report; // only web page sources, and their full-site scan is not due: nothing to do
             }
@@ -317,7 +332,7 @@ public class SourceManager
             var tasks = crawled.Select((s, i) => gameDriven
                 ? new WebSourceAdapter(s, _httpClientFactory, _logger, _browser, ct => GamesAsync(1, ct)).SearchGamesAsync(wanted, Pacer, stats[i], cancellationToken)
                 : BuildAdapter(s).RefreshAsync(cancellationToken)).ToList();
-            var results = new Dictionary<string, SourceSnapshot?>(StringComparer.OrdinalIgnoreCase);
+            var results = new Dictionary<SourceKey, SourceSnapshot?>();
 
             for (var i = 0; i < tasks.Count; i++)
             {
@@ -338,7 +353,7 @@ public class SourceManager
                     }
                 }
 
-                results[def.Name] = result;
+                results[SourceKey.For(def)] = result;
             }
 
             if (gameDriven)
@@ -348,8 +363,9 @@ public class SourceManager
 
             foreach (var def in crawled)
             {
-                var result = results[def.Name];
-                _latest.TryGetValue(def.Name, out var prev);
+                var key = SourceKey.For(def);
+                var result = results[key];
+                _latest.TryGetValue(key, out var prev);
                 if (gameDriven)
                 {
                     if (result == null)
@@ -360,10 +376,10 @@ public class SourceManager
                     // add what the search found; keep everything the source already had
                     var urls = result.Channels.Select(c => c.StreamUrl).ToHashSet(StringComparer.Ordinal);
                     var merged = result.Channels.Concat((prev?.Channels ?? new List<SourceChannel>()).Where(c => !urls.Contains(c.StreamUrl))).ToList();
-                    _latest[def.Name] = new SourceState(merged, prev?.Programmes ?? new Dictionary<string, List<Programme>>(), prev != null ? prev.Error : result.Error);
+                    _latest[key] = new SourceState(merged, prev?.Programmes ?? new Dictionary<string, List<Programme>>(), prev != null ? prev.Error : result.Error);
                     if (result.Channels.Count > 0)
                     {
-                        _lastGood[def.Name] = new List<SourceChannel>(merged);
+                        _lastGood[key] = new List<SourceChannel>(merged);
                     }
 
                     continue;
@@ -371,11 +387,15 @@ public class SourceManager
 
                 result ??= new SourceSnapshot { SourceName = def.Name };
                 List<SourceChannel> list;
+                if (result.DiscardPreviousChannels)
+                {
+                    _lastGood.Remove(key);
+                }
 
                 // Failed scans keep the previous channel list for that source —
                 // a flaky upstream shouldn't blank out the guide.
                 if (result.Channels.Count == 0 && result.Error != null
-                    && _lastGood.TryGetValue(def.Name, out var stale))
+                    && _lastGood.TryGetValue(key, out var stale))
                 {
                     _logger.LogInformation("JellyTV: keeping {Count} last-known channels for '{Name}'", stale.Count, def.Name);
                     list = new List<SourceChannel>(stale);
@@ -385,7 +405,7 @@ public class SourceManager
                     list = new List<SourceChannel>(result.Channels);
                     if (result.Channels.Count > 0)
                     {
-                        _lastGood[def.Name] = new List<SourceChannel>(result.Channels);
+                        _lastGood[key] = new List<SourceChannel>(result.Channels);
                     }
                 }
 
@@ -395,20 +415,14 @@ public class SourceManager
                     programmes[kv.Key] = new List<Programme>(kv.Value);
                 }
 
-                _latest[def.Name] = new SourceState(list, programmes, result.Error);
-            }
-
-            foreach (var gone in _latest.Keys.Where(k => !defs.Any(d => string.Equals(d.Name, k, StringComparison.OrdinalIgnoreCase))).ToList())
-            {
-                _latest.Remove(gone);
-                _pins.Remove(gone);
+                _latest[key] = new SourceState(list, programmes, result.Error);
             }
 
             var channels = new List<SourceChannel>();
             var programmesAll = new Dictionary<string, List<Programme>>(StringComparer.OrdinalIgnoreCase);
             foreach (var def in defs)
             {
-                if (!_latest.TryGetValue(def.Name, out var state))
+                if (!_latest.TryGetValue(SourceKey.For(def), out var state))
                 {
                     continue;
                 }
@@ -525,7 +539,7 @@ public class SourceManager
         var check = new List<(string Source, Pinned Pin)>();
         foreach (var def in crawled)
         {
-            if (!_pins.TryGetValue(def.Name, out var pins))
+            if (def.Kind != SourceKind.Web || !_pins.TryGetValue(def.Name, out var pins))
             {
                 continue;
             }
@@ -588,7 +602,7 @@ public class SourceManager
             copy.Candidates = new List<StreamCandidate>();
             copy.MergedIds = new List<string>();
             result.Add(copy);
-            if (_latest.TryGetValue(source, out var state))
+            if (_latest.TryGetValue(SourceKey.ForName(source), out var state))
             {
                 state.Channels.Add(copy);
             }
@@ -610,7 +624,7 @@ public class SourceManager
         }
 
         var web = defs.Where(d => d.Kind == SourceKind.Web).Select(d => d.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var candidates = channels.Where(c => web.Contains(c.SourceName) && !c.NameFromTitle).ToList();
+        var candidates = channels.Where(c => web.Contains(c.SourceName) && c.SourceKind != SourceKind.Xtream && !c.NameFromTitle).ToList();
         if (candidates.Count == 0)
         {
             return;
@@ -692,6 +706,19 @@ public class SourceManager
         return result;
     }
 
+    // Channel URLs belong to the account that minted them. Rotating a login or replacing a source
+    // must never revive another account's URLs when the new provider is temporarily unavailable.
+    private readonly record struct SourceKey(string Name, Guid Id = default, string? Server = null, string? Username = null, string? Password = null)
+    {
+        public static SourceKey For(SourceDefinition source) => source.Kind == SourceKind.Xtream
+            ? new(string.Empty, source.Id, source.XtreamServerUrl ?? string.Empty, source.XtreamUsername, source.XtreamPassword)
+            : ForName(source.Name);
+
+        public static SourceKey ForName(string name) => new(name.ToUpperInvariant());
+
+        public override string ToString() => Server == null ? Name : Id.ToString();
+    }
+
     private sealed record SourceState(List<SourceChannel> Channels, Dictionary<string, List<Programme>> Programmes, string? Error);
 
     private sealed record Pinned(SourceChannel Channel, string GameId, DateTimeOffset Until)
@@ -713,6 +740,7 @@ public class SourceManager
         return def.Kind switch
         {
             SourceKind.Direct => new DirectSourceAdapter(def, _httpClientFactory, _logger),
+            SourceKind.Xtream => new XtreamSourceAdapter(def, _httpClientFactory, _logger),
             SourceKind.Web => new WebSourceAdapter(def, _httpClientFactory, _logger, _browser, ct => GamesAsync(1, ct)),
             _ => new M3uSourceAdapter(def, _httpClientFactory, _logger)
         };

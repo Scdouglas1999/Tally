@@ -1,4 +1,9 @@
 using System.Net;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
@@ -172,6 +177,7 @@ public class SecurityTests
     {
         var publicM3u = new SourceDefinition { Name = "IPTV", Kind = SourceKind.M3u, PlaylistUrl = "http://iptv.example.com/get.php?username=u&password=p" };
         var localM3u = new SourceDefinition { Name = "HDHomeRun", Kind = SourceKind.M3u, PlaylistUrl = "http://192.168.1.50/lineup.m3u" };
+        var xtream = new SourceDefinition { Kind = SourceKind.Xtream, XtreamServerUrl = "http://xtream.lan:8080" };
         var direct = new SourceDefinition
         {
             Name = "Mine", Kind = SourceKind.Direct,
@@ -185,13 +191,81 @@ public class SecurityTests
             new SourceChannel { Id = "b", SourceId = localM3u.Id.ToString("N"), SourceName = "HDHomeRun", StreamUrl = "http://192.168.1.51:5004/auto/v2" },
         };
 
-        var trusted = NetworkGuard.TrustedHosts(new[] { publicM3u, localM3u, direct }, channels);
+        var trusted = NetworkGuard.TrustedHosts(new[] { publicM3u, localM3u, direct, xtream }, channels);
 
         Assert.Contains("iptv.example.com", trusted);
         Assert.Contains("192.168.1.50", trusted);
         Assert.Contains("192.168.1.51", trusted);
         Assert.Contains("camera.lan", trusted);
+        Assert.Contains("xtream.lan", trusted);
         Assert.DoesNotContain("192.168.1.1", trusted);
+    }
+
+    [Fact]
+    public void Xtream_Native_Channel_Plays_Through_Jellyfin()
+    {
+        var source = new SourceChannel
+        {
+            SourceKind = SourceKind.Xtream, Id = "channel42", StreamUrl = "https://example.org/live/account/pass/42.m3u8",
+            Headers = new() { ["Cookie"] = "session=secret" }
+        };
+        var signer = new StreamSigner();
+        var media = Jellyfin.Plugin.Tally.Channels.TallyChannel.MediaSource(source, signer, "http://127.0.0.1:8096/base");
+        Assert.Equal("http://127.0.0.1:8096/base/JellyTV/Live/channel42.m3u8?s=" + signer.Sign("live:channel42", ""), media.Path);
+        Assert.False(media.SupportsDirectPlay);
+        Assert.Empty(media.RequiredHttpHeaders);
+    }
+
+    [Fact]
+    public async Task Xtream_Child_Playlists_Keys_And_Segments_Keep_Provider_Credentials_Server_Side()
+    {
+        const string stream = "https://provider.example/live/account/passcode/42.m3u8";
+        const string cookie = "session=private-value";
+        var fetcher = new UpstreamFetcher(new FixtureHttp(cookie), null!, NullLogger<UpstreamFetcher>.Instance);
+        var cache = new ProxyCache(fetcher, NullLogger<ProxyCache>.Instance);
+        var controller = new ProxyController(fetcher, new StreamSigner(), cache, null!, null!, null!,
+            NullLogger<ProxyController>.Instance, new EphemeralDataProtectionProvider())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.Request.PathBase = "/base";
+        var root = controller.ResourceLink(new Uri(stream), new() { ["Cookie"] = cookie }, privateLinks: true);
+        static string Token(string link)
+        {
+            Assert.StartsWith("/base/JellyTV/Proxy/resource/s.", link);
+            Assert.DoesNotContain("account", link);
+            Assert.DoesNotContain("passcode", link);
+            Assert.DoesNotContain("private-value", link);
+            return QueryHelpers.ParseQuery(new Uri("http://localhost" + link).Query)["token"].ToString();
+        }
+
+        var master = Assert.IsType<ContentResult>(await controller.PrivateResource(Token(root))).Content!;
+        var variant = master.Split('\n', StringSplitOptions.RemoveEmptyEntries).Last();
+        var media = Assert.IsType<ContentResult>(await controller.PrivateResource(Token(variant))).Content!;
+        var keyUrl = media.Split('"')[1];
+        var segmentUrl = media.Split('\n', StringSplitOptions.RemoveEmptyEntries).Last();
+        Assert.Equal("key"u8.ToArray(), Assert.IsType<FileContentResult>(await controller.PrivateResource(Token(keyUrl))).FileContents);
+        Assert.Equal("segment"u8.ToArray(), Assert.IsType<FileContentResult>(await controller.PrivateResource(Token(segmentUrl))).FileContents);
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>(await controller.PrivateResource("invalid-token")).StatusCode);
+    }
+
+    private sealed class FixtureHttp(string cookie) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(cookie, Assert.Single(request.Headers.GetValues("Cookie")));
+            var content = request.RequestUri!.AbsolutePath switch
+            {
+                "/live/account/passcode/42.m3u8" => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\nvariant.m3u8",
+                "/live/account/passcode/variant.m3u8" => "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"secret.key\"\n#EXTINF:6,\nseg.ts",
+                "/live/account/passcode/secret.key" => "key",
+                "/live/account/passcode/seg.ts" => "segment",
+                _ => throw new InvalidOperationException("Unexpected fixture request")
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent(content) });
+        }
     }
 
     [Fact]

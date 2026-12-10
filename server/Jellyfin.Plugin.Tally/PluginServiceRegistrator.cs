@@ -18,7 +18,10 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection services, IServerApplicationHost applicationHost)
     {
+        services.AddDataProtection();
+        // HttpClientFactory logs full request paths, which an Xtream provider uses for the account and password.
         services.AddHttpClient("jellytv")
+            .RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
                 AutomaticDecompression = System.Net.DecompressionMethods.All,
@@ -32,6 +35,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             .ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(30));
 
         services.AddHttpClient("jellytv-proxy")
+            .RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(sp => new SocketsHttpHandler
             {
                 // what upstream playlists name is fetched for viewers: never the server's own network, unless a

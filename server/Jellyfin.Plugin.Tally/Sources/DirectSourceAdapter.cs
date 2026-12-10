@@ -55,6 +55,7 @@ public class DirectSourceAdapter : ISourceAdapter
                 Group = string.IsNullOrWhiteSpace(s.Group) ? "Live" : s.Group,
                 SourceId = sourceId,
                 SourceName = Definition.Name,
+                SourceKind = SourceKind.Direct,
                 TvgId = s.TvgId,
                 Headers = headers,
                 Language = StreamLanguage.First(StreamLanguage.FromText(name), StreamLanguage.FromGroup(s.Group), StreamLanguage.FromUrl(s.Url))

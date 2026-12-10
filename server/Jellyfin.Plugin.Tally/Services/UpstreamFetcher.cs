@@ -129,8 +129,18 @@ public sealed class UpstreamFetcher
     public static bool LooksLikeMedia(Uri uri)
     {
         var p = uri.AbsolutePath;
+        if (p.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".m3u", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         return MediaMarkers.Any(m => p.Contains(m, StringComparison.OrdinalIgnoreCase));
     }
+
+    // A continuous transport stream must stay on the streaming HTTP path. The segment cache and
+    // the browser relay both need a finite response before they can return any bytes.
+    internal Task<HttpResponseMessage?> OpenContinuousStreamAsync(Uri uri, Dictionary<string, string> headers, CancellationToken ct)
+        => SendDotNetAsync(uri, headers, stripVolatile: false, ct);
 
     /// <summary>Streaming-capable fetch used by the proxy's hot path.</summary>
     public async Task<FetchOutcome> FetchAsync(Uri uri, Dictionary<string, string> headers, CancellationToken ct)

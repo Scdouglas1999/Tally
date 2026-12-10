@@ -81,8 +81,8 @@ the clock. When a team scores, the numbers roll over like an old stadium scorebo
   <img src="tally/readme/multiview.jpg" alt="Multiview with several games" width="49%"/>
 </p>
 
-The games come from a public scoreboard feed. The video comes from your own live TV sources (M3U playlists, XMLTV
-guides, HLS streams), added in the plugin's settings. Tally doesn't provide any channels.
+The games come from a public scoreboard feed. Add your own live TV sources in the plugin’s settings. For an Xtream Codes provider, enter its
+server URL, username and password. You can also add M3U playlists, XMLTV guides and HLS streams. Tally doesn't provide any channels.
 
 When your sources have more than one stream of the same game, the plugin keeps them all and plays the best one:
 the highest frame rate and resolution that your server can download fast enough. If that stream starts to

@@ -13,7 +13,7 @@ service, an antenna with an HDHomeRun tuner, or streams you run yourself.
 - Admin access to the Jellyfin dashboard.
 - Web page sources only: the headless-browser fallback uses Chrome or Edge when the server has one, and otherwise
   sets up its own Chromium the first time a web page source needs it (see [the headless browser](#the-headless-browser)).
-  M3U and direct sources need neither.
+  Xtream, M3U and direct sources need neither.
 
 ## Installing
 
@@ -52,6 +52,13 @@ In the app → **Settings → Sources → Add source**:
 - **Headers**: optional `Key`/`Value` pairs sent when fetching the playlist/EPG
   (e.g. `User-Agent`, `Referer`, cookies for providers that need them).
 
+### Xtream Codes
+
+Choose **Xtream Codes** and enter a name, your provider’s **Server URL** (including its port, if supplied),
+**Xtream username** and **Xtream password**. Choose **Add source**, then **Save configuration**. Tally reads
+the provider’s live channels and requests its XMLTV guide automatically. To update the login later, choose
+**Edit** beside the source. Leaving the password blank keeps the saved password.
+
 ### Direct streams
 - Add individual HLS (`.m3u8`) streams by name + URL, with optional group,
   logo, `tvg-id`, and per-stream headers.
@@ -75,7 +82,7 @@ bot checks.
   Referer/Origin headers are replayed through the proxy automatically.
 - **Full site scan**: the whole site is read (at most 96 pages, 4 at a time) on start-up, whenever the sources or
   settings change, on **Refresh now**, and then every *Full site scan* interval (Settings → Sources, 180 minutes by
-  default, 60 to 720). M3U and direct sources keep the *Refresh interval*. Streams on web pages are usually ephemeral
+  default, 60 to 720). Xtream, M3U and direct sources keep the *Refresh interval*. Streams on web pages are usually ephemeral
   (rotating tokens), so treat the channel list as a snapshot. One exception: a stream that names a game on the
   scoreboard that is not over stays after a scan that no longer reaches its page until the game ends, as long as its
   playlist still answers (checked at most every 15 minutes, and by the proxy when someone plays it).

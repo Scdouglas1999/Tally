@@ -17,6 +17,9 @@ public class SourceSnapshot
 
     public string? Error { get; set; }
 
+    /// <summary>A definitive response invalidates cached playback URLs, even when the refresh failed.</summary>
+    public bool DiscardPreviousChannels { get; set; }
+
     /// <summary>Web page sources: pages the crawl (or search pass) read.</summary>
     public int PagesVisited { get; set; }
 }

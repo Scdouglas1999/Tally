@@ -22,6 +22,12 @@ public static class ChannelIdentity
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var c in channels)
         {
+            // Xtream supplies its own persistent stream ID, including when the provider renames a channel.
+            if (c.SourceKind == SourceKind.Xtream)
+            {
+                continue;
+            }
+
             if (string.IsNullOrEmpty(c.LegacyId))
             {
                 c.LegacyId = c.Id;

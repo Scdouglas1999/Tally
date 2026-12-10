@@ -2,10 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.Tally.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 
@@ -30,13 +33,15 @@ public class ProxyController : ControllerBase
     private readonly UpstreamFetcher _fetcher;
     private readonly StreamSigner _signer;
     private readonly ProxyCache _cache;
+    private readonly IDataProtector _upstreamLinks;
     private readonly Sources.SourceManager _sourceManager;
     private readonly Live.LiveLadderService _ladder;
     private readonly Live.RedZoneService _redZone;
     private readonly ILogger<ProxyController> _logger;
 
-    public ProxyController(UpstreamFetcher fetcher, StreamSigner signer, ProxyCache cache, Sources.SourceManager sourceManager, Live.LiveLadderService ladder, Live.RedZoneService redZone, ILogger<ProxyController> logger)
+    public ProxyController(UpstreamFetcher fetcher, StreamSigner signer, ProxyCache cache, Sources.SourceManager sourceManager, Live.LiveLadderService ladder, Live.RedZoneService redZone, ILogger<ProxyController> logger, IDataProtectionProvider protection)
     {
+        _upstreamLinks = protection.CreateProtector("Tally.Xtream.HlsResource.v1");
         _redZone = redZone;
         _sourceManager = sourceManager;
         _ladder = ladder;
@@ -84,9 +89,11 @@ public class ProxyController : ControllerBase
     /// </summary>
     public static string BuildLiveUrl(Microsoft.AspNetCore.Http.HttpRequest request, StreamSigner signer, string channelId)
     {
-        var pb = request.PathBase.Value ?? string.Empty;
-        return $"{pb}/JellyTV/Live/{channelId}.m3u8?s={signer.Sign(LivePrefix + channelId, string.Empty)}";
+        return $"{request.PathBase}{LivePath(signer, channelId)}";
     }
+
+    internal static string LivePath(StreamSigner signer, string channelId)
+        => $"/JellyTV/Live/{channelId}.m3u8?s={signer.Sign(LivePrefix + channelId, string.Empty)}";
 
     [HttpGet("/JellyTV/Live/{id}.m3u8")]
     public async Task<IActionResult> Live(string id, [FromQuery] string? s, CancellationToken cancellationToken)
@@ -116,7 +123,7 @@ public class ProxyController : ControllerBase
             return NotFound();
         }
 
-        if (Jellyfin.Plugin.Tally.Live.LiveLadderService.Enabled)
+        if (channel.IsContinuousTs || Jellyfin.Plugin.Tally.Live.LiveLadderService.Enabled)
         {
             // Several streams or renditions: the ladder serves one continuous playlist of its own.
             var pb = Request.PathBase.Value ?? string.Empty;
@@ -127,9 +134,15 @@ public class ProxyController : ControllerBase
                 Response.Headers.CacheControl = "no-store";
                 return Content(text, "application/vnd.apple.mpegurl");
             }
+
+            if (channel.IsContinuousTs)
+            {
+                return StatusCode(502);
+            }
         }
 
-        return await ServeAsync(channel.StreamUrl, uri, new Dictionary<string, string>(channel.Headers, StringComparer.OrdinalIgnoreCase)).ConfigureAwait(false);
+        return await ServeAsync(channel.StreamUrl, uri, new Dictionary<string, string>(channel.Headers, StringComparer.OrdinalIgnoreCase),
+            privateLinks: channel.SourceKind == SourceKind.Xtream).ConfigureAwait(false);
     }
 
     /// <summary>A segment of a ladder playlist, from the session's memory.</summary>
@@ -183,6 +196,41 @@ public class ProxyController : ControllerBase
         return ServeAsync(u, uri, StreamSigner.DecodeHeaders(h));
     }
 
+    private sealed record UpstreamResource(string Url, Dictionary<string, string> Headers);
+
+    /// <summary>Xtream puts the account in playback paths. Protect the complete resource, including headers, on
+    /// every hop of a proxied playlist (master, media, key, and segment).</summary>
+    internal string ResourceLink(Uri upstream, Dictionary<string, string> headers, bool privateLinks)
+    {
+        if (!privateLinks)
+        {
+            return BuildProxyUrl(Request, _signer, upstream.AbsoluteUri, headers);
+        }
+
+        var token = _upstreamLinks.Protect(JsonSerializer.Serialize(new UpstreamResource(upstream.AbsoluteUri, headers)));
+        return $"{Request.PathBase}/JellyTV/Proxy/resource/{ProxyFileName(upstream.AbsoluteUri)}?token={token}";
+    }
+
+    [HttpGet("resource/{file}")]
+    public Task<IActionResult> PrivateResource([FromQuery] string token)
+    {
+        try
+        {
+            var resource = JsonSerializer.Deserialize<UpstreamResource>(_upstreamLinks.Unprotect(token));
+            if (resource != null && Uri.TryCreate(resource.Url, UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                return ServeAsync(resource.Url, uri, new Dictionary<string, string>(resource.Headers, StringComparer.OrdinalIgnoreCase), privateLinks: true);
+            }
+        }
+        catch (CryptographicException)
+        {
+            // Malformed, tampered, or protected by another server.
+        }
+
+        return Task.FromResult<IActionResult>(StatusCode(403));
+    }
+
     /// <summary>
     /// The content type an upstream answer is served with. The proxy answers on Jellyfin's own origin, so a page an
     /// upstream labels text/html (or an SVG, or JavaScript) must never reach a browser as such: it would run with the
@@ -199,7 +247,7 @@ public class ProxyController : ControllerBase
         return media ? type : "application/octet-stream";
     }
 
-    private async Task<IActionResult> ServeAsync(string u, Uri uri, Dictionary<string, string> headers)
+    private async Task<IActionResult> ServeAsync(string u, Uri uri, Dictionary<string, string> headers, bool privateLinks = false)
     {
         var ct = HttpContext.RequestAborted;
 
@@ -229,7 +277,7 @@ public class ProxyController : ControllerBase
             {
                 var text = Encoding.UTF8.GetString(entry.Data);
                 var rewritten = HlsPlaylistRewriter.Rewrite(text, uri, resolved =>
-                    BuildProxyUrl(Request, _signer, resolved.ToString(), headers));
+                    ResourceLink(resolved, headers, privateLinks));
                 PrefetchAhead(text, uri, headers);
                 return Content(rewritten, "application/vnd.apple.mpegurl");
             }
@@ -253,7 +301,7 @@ public class ProxyController : ControllerBase
             {
                 var text = Encoding.UTF8.GetString(outcome.Body);
                 var rewritten = HlsPlaylistRewriter.Rewrite(text, uri, resolved =>
-                    BuildProxyUrl(Request, _signer, resolved.ToString(), headers));
+                    ResourceLink(resolved, headers, privateLinks));
                 PrefetchAhead(text, uri, headers);
                 Response.Headers.CacheControl = "no-store";
                 return Content(rewritten, "application/vnd.apple.mpegurl");
@@ -281,7 +329,7 @@ public class ProxyController : ControllerBase
                 {
                     var text = await ReadAllTextAsync(stream, prefix, prefixLen, ct).ConfigureAwait(false);
                     var rewritten = HlsPlaylistRewriter.Rewrite(text, baseUri, resolved =>
-                        BuildProxyUrl(Request, _signer, resolved.ToString(), headers));
+                        ResourceLink(resolved, headers, privateLinks));
 
                     // Prefetch the live-edge segments so the player's next
                     // request is a memory hit.

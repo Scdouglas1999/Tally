@@ -652,7 +652,7 @@ public sealed class DvrService : IHostedService, IDisposable
                         breakNext = true;
                     }
 
-                    feed = LiveLadderService.Enabled ? new LadderFeed(_ladder, channel) : new PassthroughFeed(_ladder.Fetch, _cache, channel);
+                    feed = channel.IsContinuousTs || LiveLadderService.Enabled ? new LadderFeed(_ladder, channel) : new PassthroughFeed(_ladder.Fetch, _cache, channel);
                     Update(job, j =>
                     {
                         j.ChannelId = channel.Id;

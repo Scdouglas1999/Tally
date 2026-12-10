@@ -1629,6 +1629,15 @@ function addLeague(cfg, path, container) {
   toast(leagueLabel(path) + ' added — remember to Save configuration');
 }
 
+const isXtream = (s) => s.Kind === 3 || s.Kind === 'Xtream';
+
+function sourceSummary(s) {
+  if (isXtream(s)) return 'Xtream Codes';
+  if (isWeb(s)) return 'Web page · ' + (s.PageUrl || '');
+  if (s.Kind === 0 || s.Kind === 'M3u') return 'M3U · ' + (s.PlaylistUrl || '');
+  return 'Direct · ' + (s.Streams || []).length + ' stream(s)';
+}
+
 async function renderAdmin(container, fresh) {
   // Keep the working config in state.adminCfg — mutating then re-rendering
   // must NOT refetch from the server or unsaved changes get discarded.
@@ -1648,15 +1657,16 @@ async function renderAdmin(container, fresh) {
   container.innerHTML = `
     <div class="set-card">
       <h3>Sources <span class="jtv-k">Admin</span></h3>
-      <div class="hint">M3U playlists (with optional XMLTV EPG) and direct HLS streams. Changes apply to every Tally user.</div>
+      <div class="hint">Add live channels for everyone on this server.</div>
       <div id="src-list">
         ${sources.map((s, i) => `
           <div class="src-row">
             <button class="toggle${s.Enabled ? ' on' : ''}" data-toggle="${i}" title="Enable/disable" role="switch" aria-checked="${!!s.Enabled}" aria-label="Enable ${esc(s.Name || 'source')}"></button>
             <div class="s-text"><div class="s-name">${esc(s.Name || 'Source')}</div>
-            <div class="s-meta">${esc((s.Kind === 2 || s.Kind === 'Web') ? 'Web page' : (s.Kind === 0 || s.Kind === 'M3u' ? 'M3U' : 'Direct'))} · ${esc((s.Kind === 2 || s.Kind === 'Web') ? (s.PageUrl || '') : (s.Kind === 0 || s.Kind === 'M3u' ? (s.PlaylistUrl || '') : (s.Streams || []).length + ' stream(s)'))}${s.Include ? ' · only: ' + esc(s.Include) : ''}</div>
+            <div class="s-meta">${esc(sourceSummary(s))}${s.Include ? ' · only: ' + esc(s.Include) : ''}</div>
             ${isWeb(s) ? `<div class="src-browser" data-browser>${browserLine()}</div>` : ''}
             ${errors[s.Name] && !(isWeb(s) && browserOwns(errors[s.Name])) ? `<div class="src-error">${esc(errors[s.Name])}</div>` : ''}</div>
+            ${isXtream(s) ? `<button class="btn btn-ghost" data-edit-xtream="${i}">Edit</button>` : ''}
             <button class="btn btn-danger" data-del="${i}">Remove</button>
           </div>`).join('')}
       </div>
@@ -1709,7 +1719,7 @@ async function renderAdmin(container, fresh) {
 
     <div class="set-card">
       <h3>Refresh</h3>
-      <div class="hint">M3U playlists, direct streams and EPG are re-fetched this often and whenever sources change. Web page sources follow Full site scan, under Sources.</div>
+      <div class="hint">Xtream channels, M3U playlists, direct streams and guide data refresh at this interval and whenever sources change. Web page sources follow Full site scan, under Sources.</div>
       <div class="f-row"><label>Refresh interval (minutes)</label>
         <input type="number" id="set-interval" min="1" max="720" value="${cfg ? cfg.RefreshIntervalMinutes : 30}"></div>
       <div class="set-actions">
@@ -1756,15 +1766,24 @@ async function renderAdmin(container, fresh) {
     if (e.key === 'Enter' && /^[a-z0-9.-]+\/[a-z0-9.-]+$/.test(path)) addLeague(cfg, path, container);
   };
 
-  $('#src-add', container).onclick = () => {
+  const openSourceForm = (index) => {
+    const existing = cfg.Sources[index];
     $('#src-form', container).innerHTML = `
       <div class="set-sub">
-        <div class="f-row"><label>Type</label>
-          <select id="ns-kind"><option value="M3u">M3U playlist (+ optional XMLTV EPG)</option><option value="Web">Web page (auto-extract streams)</option><option value="Direct">Direct HLS stream(s)</option></select></div>
-        <div class="f-row"><label>Name</label><input type="text" id="ns-name" placeholder="e.g. Sports"></div>
+        <div class="f-row"><label for="ns-kind">Type</label>
+          <select id="ns-kind"><option value="M3u">M3U playlist (+ optional XMLTV EPG)</option><option value="Xtream">Xtream Codes</option><option value="Web">Web page (auto-extract streams)</option><option value="Direct">Direct HLS stream(s)</option></select></div>
+        <div class="f-row"><label for="ns-name">Name</label><input type="text" id="ns-name" placeholder="e.g. Sports"></div>
         <div id="ns-m3u">
           <div class="f-row"><label>Playlist URL (.m3u / .m3u8)</label><input type="text" id="ns-url" placeholder="https://…/playlist.m3u"></div>
           <div class="f-row"><label>EPG URL (optional, overrides url-tvg)</label><input type="text" id="ns-epg" placeholder="https://…/epg.xml or .xml.gz"></div>
+        </div>
+        <div id="ns-xtream" style="display:none">
+          <div class="f-row"><label for="ns-server">Server URL</label>
+            <input type="url" id="ns-server" placeholder="https://provider.example:8080" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          <div class="f-row"><label for="ns-user">Xtream username</label>
+            <input type="text" id="ns-user" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          <div class="f-row"><label for="ns-password">Xtream password</label>
+            <input type="password" id="ns-password" autocomplete="new-password"${existing ? ' placeholder="Leave blank to keep the saved password"' : ''}></div>
         </div>
         <div id="ns-web" style="display:none">
           <div class="f-row"><label>Page URL — streams are auto-detected on the page and its embeds</label>
@@ -1782,30 +1801,58 @@ async function renderAdmin(container, fresh) {
         </div>
         <div class="f-row"><label>Upstream headers (optional, one per line: Header: value)</label>
           <textarea id="ns-headers" placeholder="Referer: https://example.com/\nUser-Agent: …"></textarea></div>
-        <button class="btn btn-primary" id="ns-save">Add source</button>
+        <button class="btn btn-primary" id="ns-save">${existing ? 'Apply changes' : 'Add source'}</button>
+        <button class="btn btn-ghost" id="ns-cancel">Cancel</button>
       </div>`;
 
-    $('#ns-kind', container).onchange = (e) => {
-      const v = e.target.value;
+    const kindSelect = $('#ns-kind', container);
+    kindSelect.onchange = () => {
+      const v = kindSelect.value;
+      $('#ns-xtream', container).style.display = v === 'Xtream' ? '' : 'none';
       $('#ns-m3u', container).style.display = v === 'M3u' ? '' : 'none';
       $('#ns-web', container).style.display = v === 'Web' ? '' : 'none';
       $('#ns-direct', container).style.display = v === 'Direct' ? '' : 'none';
     };
 
+    if (existing) {
+      kindSelect.value = 'Xtream';
+      kindSelect.disabled = true;
+      kindSelect.onchange();
+      $('#ns-name', container).value = existing.Name || '';
+      $('#ns-server', container).value = existing.XtreamServerUrl || '';
+      $('#ns-user', container).value = existing.XtreamUsername || '';
+      $('#ns-headers', container).value = (existing.Headers || []).map(h => h.Key + ': ' + h.Value).join('\n');
+      $('#ns-name', container).focus();
+    }
+    $('#ns-cancel', container).onclick = () => { $('#src-form', container).replaceChildren(); };
     $('#ns-save', container).onclick = () => {
       const kind = $('#ns-kind', container).value;
       const headers = ($('#ns-headers', container).value || '').split('\n')
         .map(l => { const i = l.indexOf(':'); return i > 0 ? { Key: l.slice(0, i).trim(), Value: l.slice(i + 1).trim() } : null; })
         .filter(Boolean);
 
-      const kindNum = { M3u: 0, Direct: 1, Web: 2 }[kind];
-      const src = {
-        Id: uuid(), Name: $('#ns-name', container).value.trim() || 'Source',
-        Kind: kindNum, Enabled: true, Headers: headers,
+      const src = existing ? { ...existing } : {
+        Id: uuid(), Kind: { M3u: 0, Direct: 1, Web: 2, Xtream: 3 }[kind], Enabled: true,
         PlaylistUrl: '', EpgUrl: '', PageUrl: '', UseBrowserFallback: true, MaxPages: 12, Include: '', Streams: []
       };
 
-      if (kind === 'M3u') {
+      src.Name = $('#ns-name', container).value.trim() || 'Source';
+      src.Headers = headers;
+      if (cfg.Sources.some((other, i) => i !== index && (kind === 'Xtream' || isXtream(other))
+          && (other.Name || '').toLowerCase() === src.Name.toLowerCase())) {
+        toast('Another source already uses this name. Choose a different name.', true);
+        return;
+      }
+      if (kind === 'Xtream') {
+        src.XtreamServerUrl = $('#ns-server', container).value.trim();
+        try {
+          const url = new URL(src.XtreamServerUrl);
+          if (!/^https?:\/\//i.test(src.XtreamServerUrl) || url.username || url.password || url.search || url.hash) throw new Error();
+        } catch (e) { toast('Enter an HTTP or HTTPS server URL without credentials, a query, or a fragment', true); return; }
+        src.XtreamUsername = $('#ns-user', container).value;
+        src.XtreamPassword = $('#ns-password', container).value || (existing && existing.XtreamPassword);
+        if (!src.XtreamUsername.trim() || !src.XtreamPassword) { toast('Xtream username and password required', true); return; }
+      } else if (kind === 'M3u') {
         src.PlaylistUrl = $('#ns-url', container).value.trim();
         src.EpgUrl = $('#ns-epg', container).value.trim();
         if (!src.PlaylistUrl) { toast('Playlist URL required', true); return; }
@@ -1823,11 +1870,14 @@ async function renderAdmin(container, fresh) {
         if (!src.Streams.length) { toast('Add at least one stream', true); return; }
       }
 
-      cfg.Sources.push(src);
+      if (existing) cfg.Sources[index] = src;
+      else cfg.Sources.push(src);
       renderAdmin(container);
-      toast('Source added — remember to Save configuration');
+      toast((existing ? 'Source updated' : 'Source added') + ' — remember to Save configuration');
     };
   };
+  $('#src-add', container).onclick = () => openSourceForm();
+  $$('[data-edit-xtream]', container).forEach(b => b.onclick = () => openSourceForm(+b.dataset.editXtream));
 
   $('#save-cfg', container).onclick = async () => {
     cfg.RefreshIntervalMinutes = clamp(+$('#set-interval', container).value || 30, 1, 720);

@@ -61,6 +61,7 @@ public sealed class LiveLadderService : IHostedService, IDisposable
         _sources = sources;
         _logger = logger;
         Fetch = new LiveFetch(fetcher);
+        TransportStream = new ContinuousTsRemuxer(fetcher, () => mediaEncoder.EncoderPath);
         _prober = new StreamProber(Fetch, () =>
         {
             try
@@ -75,6 +76,8 @@ public sealed class LiveLadderService : IHostedService, IDisposable
     }
 
     public LiveFetch Fetch { get; }
+
+    internal ContinuousTsRemuxer TransportStream { get; }
 
     public static bool Enabled => Plugin.Instance?.Configuration.LiveLadderEnabled ?? true;
 
@@ -252,13 +255,30 @@ public sealed class LiveLadderService : IHostedService, IDisposable
 
     private void OnRefreshed(IReadOnlyList<SourceChannel> channels)
     {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var session in _sessions.Values)
+        {
+            var channel = session.Channel;
+            var replaced = channel.SourceKind == SourceKind.Xtream &&
+                (_sources.GetChannel(channel.Id) is not { } fresh || fresh.StreamUrl != channel.StreamUrl
+                    || fresh.XtreamSingleConnection != channel.XtreamSingleConnection
+                    || fresh.Headers.Count != channel.Headers.Count
+                    || channel.Headers.Any(h => !fresh.Headers.TryGetValue(h.Key, out var value) || h.Value != value));
+            if (replaced || (!session.Running && now - session.LastTouched > TimeSpan.FromHours(2)))
+            {
+                if (_sessions.TryRemove(new KeyValuePair<string, LiveSession>(channel.Id, session)))
+                {
+                    session.Stop();
+                }
+            }
+        }
+
         if (!Enabled)
         {
             return;
         }
 
         var live = new HashSet<string>(StringComparer.Ordinal);
-        var now = DateTimeOffset.UtcNow;
         var queued = 0;
         var round = new ProbeRound();
         foreach (var c in channels.Where(c => !c.IsSynthetic))
@@ -276,6 +296,13 @@ public sealed class LiveLadderService : IHostedService, IDisposable
             else if (s != null)
             {
                 s.Channel = MergeKeepingCurrent(s.Channel, c);
+            }
+
+            // Xtream accounts commonly allow only one active stream. A background probe counts
+            // as a viewer and can displace somebody who is watching a different channel.
+            if (c.SourceKind == SourceKind.Xtream)
+            {
+                continue;
             }
 
             if (list.Count > 1)
@@ -303,11 +330,6 @@ public sealed class LiveLadderService : IHostedService, IDisposable
         foreach (var key in _probes.Keys.Where(k => !live.Contains(k)).ToList())
         {
             _probes.TryRemove(key, out _);
-        }
-
-        foreach (var s in _sessions.Values.Where(s => !s.Running && now - s.LastTouched > TimeSpan.FromHours(2)).ToList())
-        {
-            _sessions.TryRemove(s.Channel.Id, out _);
         }
 
         if (queued > 0)

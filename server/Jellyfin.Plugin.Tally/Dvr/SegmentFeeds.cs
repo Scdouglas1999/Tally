@@ -57,6 +57,11 @@ public sealed class LadderFeed : ISegmentFeed
         var text = await session.GetPlaylistAsync(_ => string.Empty, ct, player: false).ConfigureAwait(false);
         if (text == null)
         {
+            if (_channel.IsContinuousTs)
+            {
+                return new List<FeedSegment>(); // wait for the remuxer to reconnect
+            }
+
             return null; // one stream, one rendition: the plain proxy path
         }
 

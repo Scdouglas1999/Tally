@@ -8,6 +8,17 @@ namespace Tally.Tests;
 
 public class ChannelIdentityTests
 {
+    [Fact]
+    public void Xtream_Keeps_The_Provider_Stream_Id_Across_A_Rename()
+    {
+        var id = SourceChannel.MakeId("iptv", "42");
+        var channel = new SourceChannel { Id = id, SourceId = "iptv", SourceKind = Jellyfin.Plugin.Tally.SourceKind.Xtream, Name = "Match 1" };
+        ChannelIdentity.Assign(new[] { channel });
+        channel.Name = "Evening match";
+        ChannelIdentity.Assign(new[] { channel });
+        Assert.Equal(id, channel.Id);
+    }
+
     private static SourceChannel Ch(string source, string name, string url)
         => new() { SourceId = source, Name = name, StreamUrl = url, Id = SourceChannel.MakeId(source, url) };
 

@@ -48,6 +48,7 @@ public sealed class LiveSession
     private bool _discontinuityPending;
     private string? _switchReason;
     private Task? _loop;
+    private Task<bool>? _transportReady;
     private CancellationTokenSource? _cts;
     private DateTimeOffset _lastReprobe = DateTimeOffset.MinValue;
     private DateTimeOffset _startedAt;
@@ -106,7 +107,21 @@ public sealed class LiveSession
 
     public double? Throughput => _policy?.Throughput;
 
-    public void Touch() => Interlocked.Exchange(ref _lastTouchedTicks, DateTimeOffset.UtcNow.UtcTicks);
+    public void Touch()
+    {
+        Interlocked.Exchange(ref _lastTouchedTicks, DateTimeOffset.UtcNow.UtcTicks);
+        if (_transportReady != null)
+        {
+            _cts?.CancelAfter(TransportIdleTimeout());
+        }
+    }
+
+    // HLS viewers poll while watching. Release an account's only upstream slot promptly when
+    // those polls stop, allowing longer for channels whose keyframes are widely spaced.
+    private TimeSpan TransportIdleTimeout()
+        => Channel.XtreamSingleConnection && Window.Last is { } segment
+            ? TimeSpan.FromSeconds(Math.Clamp(3 * segment.Duration, 6, IdleTimeout.TotalSeconds))
+            : IdleTimeout;
 
     /// <summary>The RedZone channel read this session within <see cref="IdleTimeout"/>: it runs even for one stream with
     /// one rendition (pass-through has no segments in memory to cut to).</summary>
@@ -129,7 +144,7 @@ public sealed class LiveSession
     public async Task<string?> GetPlaylistAsync(Func<long, string> segmentUri, CancellationToken ct, bool player = true)
     {
         var previousTouch = LastTouched;
-        if (player && DateTimeOffset.UtcNow - new DateTimeOffset(Interlocked.Read(ref _passthroughServedTicks), TimeSpan.Zero) < IdleTimeout)
+        if (!Channel.IsContinuousTs && player && DateTimeOffset.UtcNow - new DateTimeOffset(Interlocked.Read(ref _passthroughServedTicks), TimeSpan.Zero) < IdleTimeout)
         {
             // a player is following the upstream's own playlist (the RedZone channel may have started a session for
             // this channel since): never swap it out under it
@@ -138,7 +153,7 @@ public sealed class LiveSession
         }
 
         Touch();
-        if (Passthrough && !Running && DateTimeOffset.UtcNow - previousTouch < IdleTimeout)
+        if (!Channel.IsContinuousTs && Passthrough && !Running && DateTimeOffset.UtcNow - previousTouch < IdleTimeout)
         {
             return null; // a player is following the upstream's own playlist: never swap it out under it
         }
@@ -155,6 +170,11 @@ public sealed class LiveSession
                 Interlocked.Exchange(ref _passthroughServedTicks, DateTimeOffset.UtcNow.UtcTicks);
             }
 
+            return null;
+        }
+
+        if (_transportReady is { } ready && !await ready.WaitAsync(ct).ConfigureAwait(false))
+        {
             return null;
         }
 
@@ -210,7 +230,9 @@ public sealed class LiveSession
         Dictionary<string, object> alternates;
         lock (_alternates)
         {
-            alternates = _alternates.ToDictionary(kv => kv.Key, kv => (object)CadenceJson(kv.Value));
+            alternates = _alternates.ToDictionary(
+                kv => Channel.SourceKind == SourceKind.Xtream ? SourceChannel.MakeId(Channel.SourceId, kv.Key) : kv.Key,
+                kv => (object)CadenceJson(kv.Value));
         }
 
         object stats;
@@ -272,6 +294,19 @@ public sealed class LiveSession
                 return;
             }
 
+            if (Channel.IsContinuousTs)
+            {
+                var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _transportReady = ready.Task;
+                Passthrough = false;
+                _startedAt = DateTimeOffset.UtcNow;
+                Window.Clear();
+                _cts = new CancellationTokenSource(IdleTimeout);
+                _loop = RunTransportStreamAsync(Channel, ready, _cts.Token);
+                return;
+            }
+
+            _transportReady = null;
             var ranked = _svc.RankedTiers(Channel);
             if (ranked.Count == 0 || (Channel.Candidates.Count <= 1 && ranked.Count <= 1 && !KeptWarm))
             {
@@ -410,6 +445,47 @@ public sealed class LiveSession
     }
 
     public void Stop() => _cts?.Cancel();
+
+    private async Task RunTransportStreamAsync(SourceChannel channel, TaskCompletionSource<bool> ready, CancellationToken ct)
+    {
+        try
+        {
+            var restart = Window.NextSequence > 0;
+            await _svc.TransportStream.ReadAsync(channel, (body, duration) =>
+            {
+                Window.Publish(new PublishedSegment
+                {
+                    Duration = duration,
+                    Body = Task.FromResult<byte[]?>(body),
+                    OutInfo = TsSplicer.Analyze(body),
+                    Discontinuity = restart,
+                    Upstream = new Uri(channel.StreamUrl)
+                }, DateTimeOffset.UtcNow);
+                restart = false;
+                if (ready.TrySetResult(true))
+                {
+                    _cts?.CancelAfter(TransportIdleTimeout());
+                }
+            }, ct).ConfigureAwait(false);
+            // Upstream closed. Give clients a chance to fetch its last segment before reopening.
+            if (Window.Last is { } last)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(last.Duration, 1, 6)), ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Tally: transport stream for {Channel} stopped ({Error})", channel.Name, ex.GetType().Name);
+        }
+        finally
+        {
+            ready.TrySetResult(false);
+            Window.Clear();
+        }
+    }
 
     /// <summary>Lists held-back segments that are due: all of them when nothing is held back on purpose, else as many
     /// as keep the channel's playlist <see cref="_leadTarget"/> ahead of real time.</summary>

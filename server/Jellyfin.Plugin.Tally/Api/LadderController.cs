@@ -36,6 +36,7 @@ public class LadderController : ControllerBase
             {
                 var session = _ladder.FindSession(c.Id);
                 var ranked = _ladder.RankedTiers(c);
+                string TierKey(Tier tier) => c.SourceKind == SourceKind.Xtream ? $"{tier.Candidate + 1}/{tier.Variant}" : tier.Key;
                 return new
                 {
                     id = c.Id,
@@ -56,7 +57,7 @@ public class LadderController : ControllerBase
                     }),
                     rungs = ranked.Select(t => new
                     {
-                        key = t.Key,
+                        key = TierKey(t),
                         label = t.Label,
                         candidate = t.Candidate + 1,
                         mbps = Math.Round(t.Bitrate / 1e6, 2),
@@ -68,7 +69,7 @@ public class LadderController : ControllerBase
                         passthrough = session.Passthrough,
                         startedAt = session.StartedAt,
                         lastRequest = session.LastTouched,
-                        current = session.CurrentTier?.Key,
+                        current = session.CurrentTier is { } current ? TierKey(current) : null,
                         throughputMbps = session.Throughput is { } bps ? Math.Round(bps / 1e6, 2) : (double?)null,
                         nextSequence = session.Window.NextSequence,
                         switches = session.History,

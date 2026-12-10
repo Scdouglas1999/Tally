@@ -38,7 +38,8 @@ public enum SourceKind
 {
     M3u,
     Direct,
-    Web
+    Web,
+    Xtream
 }
 
 public class SourceDefinition
@@ -52,7 +53,13 @@ public class SourceDefinition
     /// <summary>M3U playlist URL (M3u sources).</summary>
     public string PlaylistUrl { get; set; } = string.Empty;
 
-    /// <summary>Optional XMLTV EPG URL (M3u sources). If empty, tvg-id/url-tvg from the playlist is used.</summary>
+    public string XtreamServerUrl { get; set; } = string.Empty;
+
+    public string XtreamUsername { get; set; } = string.Empty;
+
+    public string XtreamPassword { get; set; } = string.Empty;
+
+    /// <summary>Optional XMLTV override. M3U and Xtream sources can discover their own guide.</summary>
     public string EpgUrl { get; set; } = string.Empty;
 
     /// <summary>Default headers applied to every stream request for this source (e.g. Referer, User-Agent).</summary>

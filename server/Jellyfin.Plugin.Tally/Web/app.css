@@ -770,6 +770,7 @@
 #jellytv-app .f-row label { font-size: 13px; font-weight: 500; color: var(--jtv-text-2); }
 #jellytv-app .f-row label.check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
 #jellytv-app .f-row input[type=text], #jellytv-app .f-row input[type=number],
+#jellytv-app .f-row input[type=url], #jellytv-app .f-row input[type=password],
 #jellytv-app .f-row select, #jellytv-app .f-row textarea {
   height: 44px; padding: 0 12px; border-radius: 0;
   border: 1px solid var(--jtv-rule-2); background-color: var(--jtv-bg-2);

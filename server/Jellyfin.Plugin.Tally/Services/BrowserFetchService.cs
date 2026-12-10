@@ -90,8 +90,7 @@ public sealed class BrowserFetchService : IAsyncDisposable
             var status = root.GetProperty("s").GetInt32();
             if (status == 0)
             {
-                var err = root.TryGetProperty("err", out var e) ? e.GetString() : "?";
-                _logger.LogDebug("JellyTV: browser fetch of {Url} failed: {Err}", url[..Math.Min(80, url.Length)], err);
+                _logger.LogDebug("JellyTV: browser fetch of {Host} failed", NetworkGuard.HostOf(url));
                 return new FetchResult(0, null, Array.Empty<byte>());
             }
 
@@ -101,7 +100,7 @@ public sealed class BrowserFetchService : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "JellyTV: browser fetch threw for {Url}", url[..Math.Min(80, url.Length)]);
+            _logger.LogDebug("JellyTV: browser fetch of {Host} failed ({Error})", NetworkGuard.HostOf(url), ex.GetType().Name);
             await ResetAsync().ConfigureAwait(false);
             return null;
         }
