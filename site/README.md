@@ -55,11 +55,11 @@ to `/assets/…`, which breaks under a project path like `user.github.io/Tally/`
 
 Pages show the latest release live from `https://api.github.com/repos/Scdouglas1999/Tally/releases/latest` (once
 per visit, cached for the session). Until it answers, or if it can't, they show the fallback written in the HTML:
-`<span data-version>2.3.3</span>`. After a release, update the fallback:
+`<span data-version>2.4.0</span>`. After a release, update the fallback:
 
 ```sh
 cd site
-grep -rl 'data-version>2.3.3<' --include='*.html' . | xargs sed -i 's/data-version>2.3.3</data-version>2.3.4</g'
+grep -rl 'data-version>2.4.0<' --include='*.html' . | xargs sed -i 's/data-version>2.4.0</data-version>2.4.1</g'
 ```
 
 The home page's structured data (`"softwareVersion"` in `index.html`) has the same number. Add the release to

@@ -1,6 +1,6 @@
 {
   "name": "tally-tv-web",
-  "version": "2.3.3",
+  "version": "2.4.0",
   "private": true,
   "description": "Tally TV (web): the Tally client for Samsung (Tizen), LG (webOS) and browsers",
   "license": "GPL-2.0-only",
